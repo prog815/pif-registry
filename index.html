@@ -27,7 +27,8 @@
       "https://m.vk.ru/alekseyenin",
       "https://t.me/AlekseyEnin",
       "https://max.ru/channel_prog815",
-      "https://www.linkedin.com/in/eavprog/"
+      "https://www.linkedin.com/in/eavprog/",
+      "https://x.com/EninAleksey"
     ]
   }
 }
@@ -90,7 +91,7 @@
   a:hover{text-decoration:underline;}
   .wrap{max-width:980px;margin:0 auto;padding:0 14px}
 
-  /* Баннер хаба */
+  /* Баннер хаба (v1.0.1 — адаптивный, с тёмной темой) */
   .klassik-banner{display:block;max-width:1200px;margin:0 auto;padding:8px 16px;text-decoration:none;opacity:.9}
   .klassik-banner:hover{opacity:1}
   .klassik-banner img{display:block;width:100%;height:auto}
@@ -220,12 +221,18 @@
   .details-grid .lbl { color: var(--muted); }
   .details-grid .val { font-weight: 500; }
 
-  .blocks-grid {
-    display: flex; flex-direction: column; gap: 4px; font-size: 13px; margin-bottom: 14px;
-    background: var(--accent); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
+  /* Красная плашка прекращения/исключения — темо-адаптивная (вместо inline-цветов) */
+  .warn-block{
+    display:flex; flex-direction:column; gap:4px; font-size:13px; margin-bottom:14px;
+    background:#fef2f2; border:1px solid #fecaca; color:#991b1b;
+    padding:10px 12px; border-radius:8px;
   }
-  .blocks-grid .lbl { color: var(--muted); }
-  .blocks-grid .val { font-weight: 500; }
+  .warn-block .lbl { color:#b91c1c; opacity:.85; }
+  .warn-block .val { font-weight:600; }
+  @media(prefers-color-scheme:dark){
+    .warn-block{ background:rgba(153,27,27,.16); border-color:rgba(153,27,27,.45); color:#fca5a5; }
+    .warn-block .lbl{ color:#f87171; opacity:.9; }
+  }
 
   mark { background:var(--mark); color:inherit; border-radius:2px; padding:0 1px; }
 
@@ -299,7 +306,7 @@
 
 <!-- Ссылка на центральный хаб -->
 <a class="klassik-banner" href="https://prog815.github.io/" title="На главную — все справочники">
-  <img src="https://prog815.github.io/banner.svg?v=1.0.0" alt="Экосистема «Классик» — все справочники">
+  <img src="https://prog815.github.io/banner.svg?v=1.0.1" alt="Экосистема «Классик» — все справочники">
 </a>
 
 <div class="wrap">
@@ -372,7 +379,8 @@
         <a href="https://m.vk.ru/alekseyenin" target="_blank" rel="me noopener">ВКонтакте</a> ·
         <a href="https://t.me/AlekseyEnin" target="_blank" rel="me noopener">Telegram</a> ·
         <a href="https://max.ru/channel_prog815" target="_blank" rel="me noopener">MAX</a> ·
-        <a href="https://www.linkedin.com/in/eavprog/" target="_blank" rel="me noopener">LinkedIn</a>
+        <a href="https://www.linkedin.com/in/eavprog/" target="_blank" rel="me noopener">LinkedIn</a> ·
+        <a href="https://x.com/EninAleksey" target="_blank" rel="me noopener">X</a>
       </div>
     </div>
 
@@ -398,6 +406,9 @@
   var activeDeepLinkCode = null;
   var view = { list: [], shown: 0 };
   var loadingInterval = null;
+
+  // === Миграция на хаб: данные читаются отсюда (тот же origin => CORS не нужен) ===
+  var HUB_DATA = 'https://prog815.github.io/data/pif/';
 
   var els = {
     q: document.getElementById('q'),
@@ -450,6 +461,15 @@
   function normName(s){ return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim(); }
   function fmt(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
 
+  // Русское склонение: [1, 2-4, 5+]
+  function plural(n, forms){
+    n = Math.abs(n) % 100; var n1 = n % 10;
+    if (n > 10 && n < 20) return forms[2];
+    if (n1 > 1 && n1 < 5) return forms[1];
+    if (n1 === 1) return forms[0];
+    return forms[2];
+  }
+
   function highlight(text, tokens) {
     if (!tokens || !tokens.length || !text) return esc(text);
     var html = esc(text);
@@ -462,11 +482,14 @@
     return html;
   }
 
-  function formatDate(iso) {
-    if (!iso) return '';
-    var parts = iso.split('-');
-    if (parts.length === 3) return parts[2] + '.' + parts[1] + '.' + parts[0];
-    return iso;
+  // Устойчивое форматирование даты: если уже DD.MM.YYYY — как есть; если ISO YYYY-MM-DD — переформатировать.
+  function formatDate(s) {
+    if (!s) return '';
+    s = String(s).trim();
+    if (s.indexOf('.') !== -1) return s;
+    var p = s.split('-');
+    if (p.length === 3 && /^\d{4}$/.test(p[0])) return p[2] + '.' + p[1] + '.' + p[0];
+    return s;
   }
 
   async function loadJsonGz(url){
@@ -485,7 +508,6 @@
     else url.searchParams.delete('code');
     history.replaceState(null, '', url.toString());
   }
-
   function clearCodeFromUrl() { syncCodeToUrl(null); }
 
   function updateClearVisibility() {
@@ -500,15 +522,13 @@
     try{
       startLoadingTicker();
 
-      var base = location.pathname.replace(/index\.html$/, '');
-      if(base.charAt(base.length - 1) !== '/') base += '/';
-
-      var raw = await loadJsonGz(base + 'pif.json.gz');
-      META = await loadJsonGz(base + 'pif_meta.json.gz');
+      // Чтение с хаба (миграция v2.0). Тот же origin => без CORS; cache:'no-cache' внутри loadJsonGz.
+      var raw = await loadJsonGz(HUB_DATA + 'pif.json.gz');
+      META = await loadJsonGz(HUB_DATA + 'pif_meta.json.gz');
 
       if(!Array.isArray(raw)) throw new Error('bad data shape');
 
-      // Маппинг полей из Excel ЦБ в объекты JS
+      // Маппинг полей из Excel ЦБ в объекты JS (специфика ПИФ: id = Номер правил ДУ)
       DATA = raw.map(function(it) {
         return {
           id: String(it['Номер правил доверительного управления'] || '').trim(),
@@ -531,42 +551,45 @@
         };
       });
 
-      if (META) {
-        els.footstats.textContent = 'В справочнике ' + fmt(META.records_count) + ' записей.';
-        els.footdate.textContent = 'Данные актуальны на: ' + (META.actualization_date || 'неизвестно');
+      // Статистика футера с разбивкой по группам статусов (контракт линейки)
+      var gActive = 0, gWarn = 0;
+      DATA.forEach(function(r){
+        if (r.status === 'Действует' || r.status === 'Зарегистрирован') gActive++;
+        else if (r.status.indexOf('Приостановлен') !== -1) gWarn++;
+      });
+      var gOther = DATA.length - gActive - gWarn;
+      els.footstats.textContent =
+        'В справочнике ' + fmt(DATA.length) + ' ' + plural(DATA.length, ['запись','записи','записей']) + '. ' +
+        fmt(gActive) + ' действующих · ' + fmt(gWarn) + ' приостановленных · ' +
+        fmt(gOther) + ' прекращённых/исключённых. Все фонды из выгрузки.';
+      els.footdate.textContent = 'Данные актуальны на: ' + ((META && META.actualization_date) || 'неизвестно');
 
-        // Заполняем фильтр типов
-        var types = new Set();
-        var statuses = new Set();
-        
-        DATA.forEach(function(r) {
-            if (r.fund_type) types.add(r.fund_type);
-            if (r.status) statuses.add(r.status);
-        });
-
-        Array.from(types).sort().forEach(function(s) {
-            var opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = s;
-            els.filterType.appendChild(opt);
-        });
-
-        Array.from(statuses).sort(function(a, b) {
-             if (a === 'Действует' || a === 'Зарегистрирован') return -1;
-             if (b === 'Действует' || b === 'Зарегистрирован') return 1;
-             return a.localeCompare(b);
-        }).forEach(function(s) {
-            var opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = s;
-            els.filterStatus.appendChild(opt);
-        });
-      }
+      // Заполняем фильтр типов
+      var types = new Set();
+      var statuses = new Set();
+      DATA.forEach(function(r) {
+          if (r.fund_type) types.add(r.fund_type);
+          if (r.status) statuses.add(r.status);
+      });
+      Array.from(types).sort().forEach(function(s) {
+          var opt = document.createElement('option');
+          opt.value = s; opt.textContent = s;
+          els.filterType.appendChild(opt);
+      });
+      Array.from(statuses).sort(function(a, b) {
+           if (a === 'Действует' || a === 'Зарегистрирован') return -1;
+           if (b === 'Действует' || b === 'Зарегистрирован') return 1;
+           return a.localeCompare(b);
+      }).forEach(function(s) {
+          var opt = document.createElement('option');
+          opt.value = s; opt.textContent = s;
+          els.filterStatus.appendChild(opt);
+      });
 
       stopLoadingTicker();
       els.status.style.display = 'none';
 
-      // Deep link ?code=
+      // Deep link ?code= (номер правил) и поддержка ?q= (контракт линейки)
       var urlParams = new URLSearchParams(window.location.search);
       var codeParam = urlParams.get('code');
       if (codeParam) {
@@ -578,6 +601,9 @@
         } else {
           els.q.value = codeParam;
         }
+      } else {
+        var qParam = urlParams.get('q');
+        if (qParam) els.q.value = qParam;
       }
 
       runSearch();
@@ -608,7 +634,9 @@
     var selStatus = els.filterStatus.value;
 
     view.list = DATA.filter(function(r){
-      // 1. Текстовый поиск (AND по токенам)
+      // 1. Текстовый поиск (AND по токенам). Haystack ПИФ: id, наименования, категория,
+      //    спецдеп, ОГРН регистратора, основания/даты прекращения и исключения, даты фонда.
+      //    НЕ включает Статус и Тип (это поля фильтров) — контракт линейки.
       if (tokens.length > 0) {
         var blob = normName(
           r.id + ' ' +
@@ -617,9 +645,14 @@
           r.category + ' ' +
           r.sd_name + ' ' +
           r.registrar_ogrn + ' ' +
+          r.term_basis_date + ' ' +
           r.term_basis + ' ' +
+          r.excl_date + ' ' +
           r.excl_basis + ' ' +
-          r.merger_excl
+          r.merger_excl + ' ' +
+          r.assignment_date + ' ' +
+          r.formation_end_date + ' ' +
+          r.contract_end_date
         );
         for(var i=0; i<tokens.length; i++){
           if(blob.indexOf(tokens[i]) === -1) return false;
@@ -662,7 +695,7 @@
     var total = view.list.length;
     if(total === 0){
       if (activeDeepLinkCode) {
-        els.results.innerHTML = '<div style="padding:32px 4px;text-align:center;color:var(--muted)">Карточка по ссылке не найдена. Возможно, запись удалена из реестра.<br><br>Нажмите «Очистить», чтобы увидеть весь реестр.</div>';
+        els.results.innerHTML = '<div style="padding:32px 4px;text-align:center;color:var(--muted)">Карточка по ссылке не найдена. Возможно, запись удалена из реестра или изменён номер правил.<br><br>Нажмите «Очистить», чтобы увидеть весь реестр.</div>';
       } else {
         els.results.innerHTML = '<div style="padding:32px 4px;text-align:center;color:var(--muted)">Ничего не найдено. Попробуйте изменить запрос или сбросить фильтры.</div>';
       }
@@ -725,15 +758,19 @@
     var nameHtml = highlight(r.full_name, queryTokens);
     var idHtml = highlight(r.id, queryTokens);
 
+    var isActive = (r.status === 'Действует' || r.status === 'Зарегистрирован');
+    var isWarn = r.status.indexOf('Приостановлен') !== -1;
+    var isTerminated = !isActive && !isWarn;
+
     var statusClass = 'status-inactive';
-    if (r.status === 'Действует' || r.status === 'Зарегистрирован') statusClass = 'status-active';
-    else if (r.status.includes('Приостановлен')) statusClass = 'status-warning';
-    else if (r.status.includes('Исключён')) statusClass = 'status-neutral';
+    if (isActive) statusClass = 'status-active';
+    else if (isWarn) statusClass = 'status-warning';
+    else if (r.status.indexOf('Исключён') !== -1) statusClass = 'status-neutral';
 
     var statusBadge = '<span class="status-badge ' + statusClass + '">' + esc(r.status) + '</span>';
     var typeBadge = r.fund_type ? '<span class="type-badge" title="Тип фонда">' + esc(r.fund_type) + '</span>' : '';
 
-    // Формируем полный текст для "Поделиться"
+    // Формируем полный текст для "Поделиться" (ссылка второй строкой — контракт ПИФ)
     var shareUrl = window.location.origin + window.location.pathname + '?code=' + r.id;
     var shareTextLines = [
       r.full_name,
@@ -756,36 +793,36 @@
     var shareText = shareTextLines.join('\n');
 
     var details = [];
-    if (r.category) details.push('<div><span class="lbl">Категория:</span> <span class="val">' + highlight(r.category, queryTokens) + '</span></div>');
-    if (r.sd_name) details.push('<div><span class="lbl">Спецдепозитарий:</span> <span class="val">' + highlight(r.sd_name, queryTokens) + '</span></div>');
-    if (r.registrar_ogrn) details.push('<div><span class="lbl">ОГРН регистратора:</span> <span class="val">' + highlight(r.registrar_ogrn, queryTokens) + '</span></div>');
-    
+    if (r.category) details.push('<div title="Категория фонда по выгрузке ЦБ"><span class="lbl">Категория:</span> <span class="val">' + highlight(r.category, queryTokens) + '</span></div>');
+    if (r.sd_name) details.push('<div title="Специализированный депозитарий фонда"><span class="lbl">Спецдепозитарий:</span> <span class="val">' + highlight(r.sd_name, queryTokens) + '</span></div>');
+    if (r.registrar_ogrn) details.push('<div title="ОГРН регистратора, ведущего реестр фондов"><span class="lbl">ОГРН регистратора:</span> <span class="val">' + highlight(r.registrar_ogrn, queryTokens) + '</span></div>');
+
     if (r.assignment_date || r.contract_end_date || r.formation_end_date) {
         var dates = [];
         if (r.assignment_date) dates.push('присвоен ' + formatDate(r.assignment_date));
         if (r.formation_end_date) dates.push('окончание формирования ' + formatDate(r.formation_end_date));
         if (r.contract_end_date) dates.push('договор до ' + formatDate(r.contract_end_date));
-        details.push('<div><span class="lbl">Даты:</span> <span class="val">' + dates.join(' · ') + '</span></div>');
+        details.push('<div title="Даты по выгрузке ЦБ"><span class="lbl">Даты:</span> <span class="val">' + dates.join(' · ') + '</span></div>');
     }
 
+    // Красная плашка прекращения/исключения: одна ветка + fallback, темо-адаптивная
     var blocksHtml = '';
-    var blocksList = [];
-    
-    if (r.excl_date || r.excl_basis || r.term_basis) {
+    var hasTermFields = !!(r.term_basis_date || r.term_basis || r.excl_date || r.excl_basis || r.merger_excl);
+    if (isTerminated || hasTermFields) {
         var termText = [];
         if (r.term_basis_date) termText.push('Дата основания: ' + formatDate(r.term_basis_date));
         if (r.term_basis) termText.push('Основание: ' + highlight(r.term_basis, queryTokens));
         if (r.excl_date) termText.push('Исключён: ' + formatDate(r.excl_date));
         if (r.excl_basis) termText.push('Причина: ' + highlight(r.excl_basis, queryTokens));
         if (r.merger_excl) termText.push('Объединение: ' + highlight(r.merger_excl, queryTokens));
-        
-        if (termText.length > 0) {
-            blocksList.push('<div><span class="lbl">Прекращение:</span> <span class="val">' + termText.join(' · ') + '</span></div>');
-        }
-    }
 
-    if (blocksList.length > 0) {
-        blocksHtml = '<div class="blocks-grid" style="background:#fef2f2; border-color:#fecaca; color:#991b1b;">' + blocksList.join('') + '</div>';
+        var inner;
+        if (termText.length > 0) {
+            inner = '<div><span class="lbl">Прекращение:</span> <span class="val">' + termText.join(' · ') + '</span></div>';
+        } else {
+            inner = '<div><span class="lbl">Прекращение:</span> <span class="val">Дата и причина прекращения в выгрузке не указаны</span></div>';
+        }
+        blocksHtml = '<div class="warn-block" title="Сведения о прекращении/исключении фонда из реестра">' + inner + '</div>';
     }
 
     var shortnameHtml = '';
@@ -795,7 +832,7 @@
 
     return '<article class="card' + (isHighlight ? ' highlight' : '') + '" title="' + esc(r.full_name) + '">' +
       '<div class="row1">' +
-        '<span class="id-badge" data-id="' + r.id + '" title="Кликните, чтобы скопировать номер правил: ' + r.id + '">' + idHtml + '</span>' +
+        '<span class="id-badge" data-id="' + esc(r.id) + '" title="Кликните, чтобы скопировать номер правил: ' + esc(r.id) + '">' + idHtml + '</span>' +
         typeBadge +
         statusBadge +
       '</div>' +
@@ -804,8 +841,8 @@
       '<div class="details-grid">' + details.join('') + '</div>' +
       blocksHtml +
       '<div class="actions">' +
-        '<div class="share-slot" data-id="' + r.id + '" data-share-text="' + esc(shareText) + '">' +
-          '<button type="button" class="action-btn btn-share-fallback" data-id="' + r.id + '" title="Поделиться этой записью" aria-label="Поделиться записью">📤 Поделиться</button>' +
+        '<div class="share-slot" data-id="' + esc(r.id) + '" data-share-text="' + esc(shareText) + '">' +
+          '<button type="button" class="action-btn btn-share-fallback" data-id="' + esc(r.id) + '" title="Поделиться этой записью" aria-label="Поделиться записью">📤 Поделиться</button>' +
         '</div>' +
       '</div>' +
     '</article>';
@@ -851,7 +888,7 @@
       navigator.clipboard.writeText(id).then(function(){
         showToast('Скопировано: ' + id);
         try { if (window.ym) window.ym(105817342, 'reachGoal', 'pif_copy_id'); } catch (e) {}
-        try { if (window.gtag) window.gtag('event', 'copy_id', { id: id }); } catch (e) {}
+        try { if (window.gtag) window.gtag('event', 'copy_id', { id: id, registry: 'pif' }); } catch (e) {}
       });
       return;
     }
